@@ -1,7 +1,8 @@
 import asyncio
+import json
 import os
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, asdict
 
 import httpx2
 from mcp import ClientSession
@@ -47,11 +48,20 @@ SYSTEM = (
     "Usa siempre las herramientas disponibles para responder con datos reales y no inventes cifras."
 )
 
+@dataclass
+class ToolCallRecord:
+    name: str
+    arguments: dict
+    result: str
+    is_error: bool
 
 @dataclass
 class RunResult:
     answer: str = ""
     tools_called: list[str] = field(default_factory=list)
+    tool_call_records: list[ToolCallRecord] = field(
+        default_factory=list
+    )
     tokens_in: int = 0
     tokens_out: int = 0
     cost_usd: float = 0.0
@@ -180,6 +190,15 @@ async def run(question: str) -> RunResult:
                     result.tools_called.append(fn["name"])
                     res = await session.call_tool(fn["name"], fn["arguments"])
                     text = "".join(b.text for b in res.content if b.type == "text")
+
+
+                    record = ToolCallRecord(
+                        name=fn["name"],
+                        arguments=dict(fn["arguments"]),
+                        result=text,
+                        is_error=res.is_error,
+                    )
+                    result.tool_call_records.append(record)
                     messages.append({"role": "tool", "tool_name": fn["name"], "content": text})
             else:
                 result.answer = "Límite de iteraciones alcanzado"
@@ -194,6 +213,8 @@ def main():
         f"herramientas={r.tools_called} tokens={r.tokens_in}+{r.tokens_out} "
         f"coste=${r.cost_usd:.5f} tiempo={r.seconds:.1f}s"
     )
+    for call in r.tool_call_records:
+        print(json.dumps(asdict(call), indent=4))
     """
     r = asyncio.run(run("Muéstrame el resumen del cliente con id 9999"))
     print(r.answer)
